@@ -583,21 +583,25 @@ TitleCaptureState g_title_capture{};
 bool mod_settings_page_registered() noexcept {
     const erui::detail::RuntimeState& runtime =
         erui::detail::runtime_state();
-    if (!runtime.menu) return false;
-    const std::size_t page_index = runtime.menu->builtin_page_index(
+    // Read once: a failed install releases the menu while a text lookup may
+    // be inside this function.
+    const auto* const menu = runtime.menu.get();
+    if (!menu) return false;
+    const std::size_t page_index = menu->builtin_page_index(
         kModSettingsNativeCategory);
-    return page_index < runtime.menu->pages.size() &&
-        !runtime.menu->pages[page_index].rows.empty();
+    return page_index < menu->pages.size() &&
+        !menu->pages[page_index].rows.empty();
 }
 
 std::uint32_t mod_settings_page_title_id() noexcept {
     const erui::detail::RuntimeState& runtime =
         erui::detail::runtime_state();
-    if (!runtime.menu) return 0;
-    const std::size_t page_index = runtime.menu->builtin_page_index(
+    const auto* const menu = runtime.menu.get();
+    if (!menu) return 0;
+    const std::size_t page_index = menu->builtin_page_index(
         kModSettingsNativeCategory);
-    return page_index < runtime.menu->pages.size()
-        ? runtime.menu->pages[page_index].title_id
+    return page_index < menu->pages.size()
+        ? menu->pages[page_index].title_id
         : 0;
 }
 
@@ -4292,8 +4296,9 @@ void* __fastcall text_resolver_detour(
         }
     }
 
-    const wchar_t* replacement = runtime.options.enable_custom_text && runtime.menu
-        ? runtime.menu->texts.lookup(static_cast<int>(lookup_id))
+    const auto* const menu = runtime.menu.get();
+    const wchar_t* replacement = runtime.options.enable_custom_text && menu
+        ? menu->texts.lookup(static_cast<int>(lookup_id))
         : nullptr;
     if (!replacement && runtime.options.enable_custom_text) {
         replacement = lookup_native_dialog_text(message_id);

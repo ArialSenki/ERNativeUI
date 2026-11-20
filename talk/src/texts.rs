@@ -30,6 +30,10 @@ unsafe impl Sync for Slot {}
 static TEXTS: [Slot; SLOTS] = [const { Slot(UnsafeCell::new([0; SLOT_LEN])) }; SLOTS];
 /// Address of LookupEntry (0 = not found yet).
 static AT: AtomicUsize = AtomicUsize::new(0);
+/// Failed searches: each is two scans of the game's code on the game thread,
+/// so after a few the lookup is given up for the session.
+static FAILED_SEARCHES: AtomicUsize = AtomicUsize::new(0);
+const MAX_FAILED_SEARCHES: usize = 3;
 static HOOKED: AtomicBool = AtomicBool::new(false);
 static FAILED: AtomicBool = AtomicBool::new(false);
 
@@ -99,6 +103,9 @@ pub fn install() -> bool {
     if AT.load(Ordering::Acquire) != 0 {
         return true;
     }
+    if FAILED_SEARCHES.load(Ordering::Acquire) >= MAX_FAILED_SEARCHES {
+        return false;
+    }
     let own = mem::pattern(
         "3B 51 10 73 29 44 3B 41 14 73 23 48 8B 41 08 8B D2 48 8B 0C D0 48 85 C9 74 14 41 8B C0 48 8B 0C C1 48 85 C9 74 08 41 8B D1 E9",
     );
@@ -112,9 +119,11 @@ pub fn install() -> bool {
                     (t, "through the item-name getters (already hooked by another mod)")
                 }
                 _ => {
+                    let failed = FAILED_SEARCHES.fetch_add(1, Ordering::AcqRel) + 1;
                     crate::log_warn(&format!(
-                        "talk menu: message lookup not found ({} getter calls); trying again later",
-                        callers.len()
+                        "talk menu: message lookup not found ({} getter calls); {}",
+                        callers.len(),
+                        if failed >= MAX_FAILED_SEARCHES { "not searched again this session" } else { "trying again later" }
                     ));
                     return false;
                 }

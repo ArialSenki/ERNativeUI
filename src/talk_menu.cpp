@@ -23,6 +23,7 @@
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <cwchar>
 #include <deque>
 #include <iterator>
@@ -87,7 +88,9 @@ const std::uint16_t* lookup_detour(void* repo, std::uint32_t bank, std::uint32_t
 
 std::uint32_t install_text_hook(std::uintptr_t at) {
     if (g_lookup_hook) return 1;
-    const auto* bytes = reinterpret_cast<const std::uint8_t*>(at);
+    // Copied before the hook goes in: afterwards they are our own jump.
+    std::uint8_t bytes[5]{};
+    std::memcpy(bytes, reinterpret_cast<const void*>(at), sizeof(bytes));
     auto result = SafetyHookInline::create(reinterpret_cast<void*>(at),
         reinterpret_cast<void*>(&lookup_detour), SafetyHookInline::StartDisabled);
     if (!result) {
@@ -382,6 +385,14 @@ extern "C" ERUI_EXPORT ERUI_Result ERUI_CALL ERNativeUIFork_TalkRegister(
     void* user, ERUI_TalkEntryHandle* out) {
     if (erui::talk::passive()) return ERUI_HOST_FAILED;
     if (!text_ok(name)) return ERUI_INVALID_ARGUMENT;
+    // The callbacks are called from the game thread for the rest of the
+    // session: the module that holds them stays loaded (as the provider API
+    // does), so an unload never leaves the menu calling unmapped code.
+    for (const void* code : {reinterpret_cast<const void*>(build), reinterpret_cast<const void*>(choose)}) {
+        HMODULE owner{};
+        if (code) GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+            static_cast<LPCWSTR>(code), &owner);
+    }
     return erui_talk_register(name->data, name->length, build, choose, user, out);
 }
 

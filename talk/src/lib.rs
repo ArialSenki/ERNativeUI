@@ -138,6 +138,10 @@ pub struct Ctx {
     nav: Nav,
     building: bool,
     overflow: bool,
+    /// The thread running the callback: the context is on its stack, so a
+    /// later callback usually gets the same address, and a pointer kept and
+    /// used from another thread must not pass for the live one.
+    owner: std::thread::ThreadId,
 }
 
 fn text_of(text: *const u16, len: usize) -> Option<Vec<u16>> {
@@ -156,6 +160,11 @@ fn text_of(text: *const u16, len: usize) -> Option<Vec<u16>> {
 
 fn current(ctx: *mut Ctx) -> Option<&'static mut Ctx> {
     if ctx.is_null() || CURRENT.load(Ordering::Acquire) != ctx {
+        return None;
+    }
+    // The owner is read through the raw pointer: no reference is made
+    // before the thread is known to be the one running the callback.
+    if unsafe { std::ptr::addr_of!((*ctx).owner).read() } != std::thread::current().id() {
         return None;
     }
     Some(unsafe { &mut *ctx })
@@ -580,7 +589,13 @@ fn top_entries() -> Vec<Entry> {
 
 /// Runs a provider callback with a fresh context.
 fn call(build: bool, e: &Entry, page: u32, row: u32) -> Ctx {
-    let mut ctx = Ctx { rows: Vec::new(), nav: Nav::Stay, building: build, overflow: false };
+    let mut ctx = Ctx {
+        rows: Vec::new(),
+        nav: Nav::Stay,
+        building: build,
+        overflow: false,
+        owner: std::thread::current().id(),
+    };
     let p: *mut Ctx = &mut ctx;
     CURRENT.store(p, Ordering::Release);
     unsafe {

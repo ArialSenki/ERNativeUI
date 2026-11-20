@@ -97,6 +97,8 @@ BlockingJobInstallFn g_install_blocking_job{};
 ReleaseReferenceFn g_release_reference{};
 
 std::mutex g_mutex{};
+// g_texts.size(), written under g_mutex, read without it by the text resolver.
+std::atomic<std::size_t> g_text_count{0};
 std::deque<std::shared_ptr<AlertRequest>> g_pending{};
 std::shared_ptr<AlertRequest> g_active{};
 std::unordered_map<std::uint32_t, std::shared_ptr<AlertRequest>> g_texts{};
@@ -206,6 +208,7 @@ void collect_retired(std::uint64_t now) noexcept {
     for (auto input = g_retired.begin(); input != g_retired.end(); ++input) {
         if (input->expires_at <= now) {
             g_texts.erase(input->request->message_id);
+            g_text_count.store(g_texts.size(), std::memory_order_release);
             continue;
         }
         if (output != input) *output = std::move(*input);
@@ -983,6 +986,7 @@ void remove_native_dialog_transport() noexcept {
     g_pending.clear();
     g_active.reset();
     g_texts.clear();
+    g_text_count.store(0, std::memory_order_release);
     g_retired.clear();
     g_completions.clear();
     g_dispatch_buffer.clear();
@@ -1041,10 +1045,12 @@ ERUI_Result enqueue_native_alert(
         const auto [text_entry, inserted] =
             g_texts.emplace(request->message_id, request);
         if (!inserted) return ERUI_INTERNAL_ERROR;
+        g_text_count.store(g_texts.size(), std::memory_order_release);
         try {
             g_pending.push_back(std::move(request));
         } catch (...) {
             g_texts.erase(text_entry);
+            g_text_count.store(g_texts.size(), std::memory_order_release);
             throw;
         }
         g_queue_work.store(true, std::memory_order_release);
@@ -1058,6 +1064,8 @@ ERUI_Result enqueue_native_alert(
 
 const wchar_t* lookup_native_dialog_text(std::uint32_t message_id) noexcept {
     if (message_id < kDialogTextBase) return nullptr;
+    // Most menu text ids are above the base: no lock while no dialog text exists.
+    if (g_text_count.load(std::memory_order_acquire) == 0) return nullptr;
     std::lock_guard lock(g_mutex);
     const auto found = g_texts.find(message_id);
     return found == g_texts.end() ? nullptr : found->second->message.c_str();
