@@ -677,6 +677,134 @@ void report_title_success_once(
     return NativePatchFailure::none;
 }
 
+// Talk menu rows (03_000_shoptop.gfx, DefineEditText 25): the game's row text
+// field is 478 px wide, so long rows (NPC Spawner's lists, translated rows) are
+// cut. Widen its right edge to 800 px in place: the RECT keeps its bit width
+// (15 bits hold up to 819 px), so the file keeps its size and nothing else
+// moves. Any other layout is left alone.
+namespace talk_rows {
+constexpr std::uint16_t kRowTextId = 25;
+constexpr std::int32_t kVanillaRight = 478 * 20;
+constexpr std::int32_t kWideRight = 800 * 20;
+std::mutex g_mutex{};
+std::vector<std::uint8_t>* g_bytes{}; // never freed: a MovieDef may keep reading it
+std::atomic_bool g_reported{};
+
+[[nodiscard]] bool is_path(const char* path) noexcept {
+    const std::string_view text{path};
+    constexpr std::string_view name{"03_000_shoptop.gfx"};
+    if (text.size() < name.size()) return false;
+    const auto tail = text.substr(text.size() - name.size());
+    for (std::size_t i = 0; i < name.size(); ++i) {
+        const char c = tail[i];
+        if ((c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c) != name[i]) return false;
+    }
+    const std::size_t before = text.size() - name.size();
+    return before == 0 || text[before - 1] == '/' || text[before - 1] == '\\' || text[before - 1] == ':';
+}
+
+[[nodiscard]] std::uint32_t read_bits(const std::vector<std::uint8_t>& b, std::size_t& bit, unsigned n) noexcept {
+    std::uint32_t v = 0;
+    for (unsigned i = 0; i < n; ++i, ++bit) v = (v << 1) | ((b[bit >> 3] >> (7 - (bit & 7))) & 1U);
+    return v;
+}
+
+void write_bits(std::vector<std::uint8_t>& b, std::size_t bit, unsigned n, std::uint32_t v) noexcept {
+    for (unsigned i = 0; i < n; ++i, ++bit) {
+        const auto mask = static_cast<std::uint8_t>(1U << (7 - (bit & 7)));
+        if ((v >> (n - 1 - i)) & 1U) b[bit >> 3] |= mask; else b[bit >> 3] &= static_cast<std::uint8_t>(~mask);
+    }
+}
+
+// Uncompressed GFX only ("GFX" + version + length). Returns true when patched.
+[[nodiscard]] bool widen(std::vector<std::uint8_t>& b) noexcept {
+    if (b.size() < 32 || b[0] != 'G' || b[1] != 'F' || b[2] != 'X') return false;
+    std::size_t bit = 8 * 8;
+    const unsigned frame_bits = read_bits(b, bit, 5);
+    std::size_t o = 8 + (5 + 4 * frame_bits + 7) / 8 + 4;
+    std::size_t found = 0;
+    std::size_t field_bit = 0;
+    unsigned field_n = 0;
+    // Root tags, and one level of sprites (DefineSprite 39).
+    struct Range { std::size_t at, end; };
+    std::vector<Range> stack{{o, b.size()}};
+    while (!stack.empty()) {
+        Range r = stack.back();
+        stack.pop_back();
+        std::size_t at = r.at;
+        while (at + 2 <= r.end) {
+            const std::uint16_t h = static_cast<std::uint16_t>(b[at] | (b[at + 1] << 8));
+            at += 2;
+            const unsigned type = h >> 6;
+            std::size_t len = h & 63U;
+            if (len == 63) {
+                if (at + 4 > r.end) return false;
+                len = static_cast<std::size_t>(b[at]) | (static_cast<std::size_t>(b[at + 1]) << 8) |
+                    (static_cast<std::size_t>(b[at + 2]) << 16) | (static_cast<std::size_t>(b[at + 3]) << 24);
+                at += 4;
+            }
+            if (at + len > r.end) return false;
+            if (type == 37 && len > 4 && static_cast<std::uint16_t>(b[at] | (b[at + 1] << 8)) == kRowTextId) {
+                std::size_t p = (at + 2) * 8;
+                const unsigned n = read_bits(b, p, 5);
+                if (n < 2 || n > 31) return false;
+                (void)read_bits(b, p, n); // xmin
+                const std::size_t right_bit = p;
+                std::uint32_t raw = read_bits(b, p, n);
+                std::int32_t right = static_cast<std::int32_t>(raw);
+                if (raw >> (n - 1)) right -= static_cast<std::int32_t>(1U << n);
+                if (right != kVanillaRight || kWideRight >= (1 << (n - 1))) return false;
+                ++found;
+                field_bit = right_bit;
+                field_n = n;
+            }
+            if (type == 39 && len > 4) stack.push_back({at + 4, at + len});
+            if (type == 0 && r.end != b.size()) break;
+            at += len;
+        }
+    }
+    if (found != 1) return false;
+    write_bits(b, field_bit, field_n, static_cast<std::uint32_t>(kWideRight));
+    return true;
+}
+
+void* complete(void* file) noexcept {
+    std::lock_guard lock(g_mutex);
+    MemoryFileSnapshot snapshot{};
+    std::vector<std::uint8_t> source{};
+    NativePatchFailure failure{};
+    if (!capture_source(file, snapshot, source, failure, 16U * 1024U * 1024U)) return file;
+    if (g_bytes && snapshot.bytes == g_bytes->data()) return file;
+    try {
+        if (!g_bytes) {
+            auto copy = source;
+            if (!widen(copy)) {
+                if (!g_reported.exchange(true)) {
+                    erui::detail::logf(erui::LogLevel::info,
+                        "Talk menu rows: 03_000_shoptop.gfx has an unknown layout; rows keep the game's width");
+                }
+                return file;
+            }
+            g_bytes = new std::vector<std::uint8_t>(std::move(copy));
+        } else {
+            auto copy = source;
+            if (!widen(copy) || copy != *g_bytes) return file;
+        }
+    } catch (...) {
+        return file;
+    }
+    failure = publish_replacement(file, snapshot, g_bytes->data(), g_bytes->size());
+    if (!g_reported.exchange(true)) {
+        erui::detail::logf(erui::LogLevel::info,
+            failure == NativePatchFailure::none
+                ? "Talk menu rows: 03_000_shoptop.gfx row text widened from 478 to 800 px"
+                : "Talk menu rows: could not widen 03_000_shoptop.gfx (%s)",
+            native_patch_failure_name(failure));
+    }
+    return file;
+}
+} // namespace talk_rows
+
 void* open_file_completion(
     void* file_opener,
     const char* path,
@@ -694,6 +822,10 @@ void* open_file_completion(
         : nullptr;
 
     if (!path_read || path_truncated) return file;
+
+    if (file && talk_rows::is_path(copied_path.data())) {
+        return talk_rows::complete(file);
+    }
 
     if (erui::gfx::is_title_gfx_runtime_path(copied_path.data())) {
         // A failed/probing open cannot expose or cache a MovieDef. Preserve
