@@ -14,6 +14,7 @@
 #include "color_picker.hpp"
 #include "runtime_log.hpp"
 #include "running_build.hpp"
+#include "solid_uncapper_wait.hpp"
 #include "steam_dlc.hpp"
 #include "steam_language.hpp"
 #include "tab_configuration.hpp"
@@ -65,12 +66,6 @@ HANDLE g_host_instance_mutex{};
 constexpr DWORD kSteamReadinessPollMs = 25;
 constexpr std::uint64_t kSteamReadinessLogMs = 2000;
 constexpr std::uint64_t kTitleCataloguePublicationGraceMs = 2000;
-// ModEngine maps external DLLs serially, but each DLL may start its own
-// worker before LoadLibrary returns and the next configured DLL is mapped.
-// Give a later-listed Solid Uncapper a short bounded discovery window before
-// releasing API 1.1+ clients. The wait ends immediately when the module is
-// visible, so the ordinary compatibility path does not pay the full grace.
-constexpr DWORD kSolidUncapperModuleDiscoveryGraceMs = 250;
 constexpr DWORD kSolidUncapperCompatibilityTimeoutMs = 20000;
 constexpr DWORD kSolidUncapperStableWindowMs = 500;
 constexpr std::uint64_t kSolidUncapperCompatibilityWaitBudgetMs =
@@ -126,19 +121,40 @@ void fail_pending_startup_for_stop() noexcept {
     }
 }
 
-HMODULE wait_for_solid_uncapper_module() noexcept {
+HMODULE loaded_solid_uncapper_module() noexcept {
+    return find_solid_uncapper([](const wchar_t* name) noexcept {
+        return GetModuleHandleW(name);
+    });
+}
+
+bool solid_uncapper_dll_in(const std::filesystem::path& directory) noexcept {
+    try {
+        return find_solid_uncapper([&directory](const wchar_t* name) {
+            std::error_code error{};
+            return std::filesystem::is_regular_file(directory / name, error);
+        });
+    } catch (...) {
+        return false;
+    }
+}
+
+// ModEngine maps external DLLs serially, but each DLL may start its own
+// worker before LoadLibrary returns and the next configured DLL is mapped, and
+// Elden Mod Loader can reach Solid Uncapper seconds later. Give a
+// later-listed Solid Uncapper a bounded discovery window before releasing
+// API 1.1+ clients. It runs on the host's own worker thread, never on a game
+// or loader thread, and ends as soon as the module is visible.
+HMODULE wait_for_solid_uncapper_module(DWORD grace_ms) noexcept {
     const std::uint64_t started = GetTickCount64();
     for (;;) {
-        if (HMODULE const module =
-                GetModuleHandleW(L"Solid Uncapper.dll")) {
+        if (HMODULE const module = loaded_solid_uncapper_module()) {
             return module;
         }
         if (g_stop.load(std::memory_order_acquire)) return nullptr;
 
         const std::uint64_t elapsed = GetTickCount64() - started;
-        if (elapsed >= kSolidUncapperModuleDiscoveryGraceMs) return nullptr;
-        const auto remaining = static_cast<DWORD>(
-            kSolidUncapperModuleDiscoveryGraceMs - elapsed);
+        if (elapsed >= grace_ms) return nullptr;
+        const auto remaining = static_cast<DWORD>(grace_ms - elapsed);
         Sleep((std::min)(remaining, kSteamReadinessPollMs));
     }
 }
@@ -973,6 +989,37 @@ private:
     bool written_{};
 };
 
+// Solid Uncapper appeared (or went away) once the compatibility path was
+// already chosen: nothing is installed. Said in the status file too, since the
+// log is off by default.
+void report_solid_uncapper_change(StartupStatus& status,
+    bool was_loaded, std::uint32_t waited_ms, const char* when) noexcept {
+    if (was_loaded) {
+        log::write(
+            erui::LogLevel::fatal,
+            "Solid Uncapper module presence changed %s; refusing unsafe hook installation",
+            when);
+        status.write("Solid Uncapper changed during startup",
+            "Solid Uncapper was unloaded or replaced while ERNativeUI was "
+            "starting, so the mod menus stay off this run.");
+        return;
+    }
+    log::write(
+        erui::LogLevel::fatal,
+        "Solid Uncapper was loaded after ERNativeUI had stopped waiting for it (%u ms; noticed %s), so the mod menus stay off this run. Load Solid Uncapper before ERNativeUI.dll, or raise [Compatibility] SolidUncapperWaitMs in ERNativeUI.ini (up to %u)",
+        static_cast<unsigned>(waited_ms), when,
+        static_cast<unsigned>(kSolidUncapperWaitMaximumMs));
+    char detail[400]{};
+    (void)::_snprintf_s(detail, sizeof(detail), _TRUNCATE,
+        "Solid Uncapper was loaded too late (ERNativeUI waited %u ms), so "
+        "the mod menus stay off. Load Solid Uncapper before ERNativeUI.dll, "
+        "or set SolidUncapperWaitMs = %u under [Compatibility] in "
+        "ERNativeUI.ini.",
+        static_cast<unsigned>(waited_ms),
+        static_cast<unsigned>(kSolidUncapperWaitMaximumMs));
+    status.write("Solid Uncapper loaded too late", detail);
+}
+
 DWORD run_host() noexcept {
     try {
         // The compatibility snapshots were taken synchronously during DLL
@@ -1178,6 +1225,13 @@ DWORD run_host() noexcept {
         // handoff after registration freezes.
         registry().set_tab_configuration(tab_configuration);
 
+        // Fork: how long to wait for a Solid Uncapper that is not loaded yet.
+        const bool solid_uncapper_dll_here = solid_uncapper_dll_in(directory);
+        const std::uint32_t solid_uncapper_grace_ms = solid_uncapper_wait_ms(
+            read_ini(ini, L"Compatibility", L"SolidUncapperWaitMs",
+                kSolidUncapperWaitAutomatic),
+            solid_uncapper_dll_here);
+
         // The title movie can be opened only once before Scaleform caches its
         // MovieDef. Read every bounded startup phase before installing the
         // hook so its first-open handoff can cover the whole path to immutable
@@ -1201,7 +1255,7 @@ DWORD run_host() noexcept {
         const std::uint32_t title_catalogue_wait_ms =
             static_cast<std::uint32_t>((std::min)({
                 steam_language_wait_ms + max_wait_ms +
-                    kSolidUncapperModuleDiscoveryGraceMs +
+                    solid_uncapper_grace_ms +
                     kSolidUncapperCompatibilityWaitBudgetMs +
                     kTitleCataloguePublicationGraceMs,
                 static_cast<std::uint64_t>(erui::native::
@@ -1364,13 +1418,23 @@ DWORD run_host() noexcept {
         // window: approve its complete shared chain first, while API 1.1+
         // negotiation still returns ERUI_HOST_NOT_READY. Released API 1.0
         // behavior remains unchanged.
+        log::write(
+            "Solid Uncapper discovery: waiting up to %u ms for the module (dllInHostFolder=%u)",
+            static_cast<unsigned>(solid_uncapper_grace_ms),
+            solid_uncapper_dll_here ? 1U : 0U);
         HMODULE const solid_uncapper_module =
-            wait_for_solid_uncapper_module();
+            wait_for_solid_uncapper_module(solid_uncapper_grace_ms);
         if (g_stop.load(std::memory_order_acquire)) {
             fail_pending_startup_for_stop();
             return 0;
         }
         const bool solid_uncapper_loaded = solid_uncapper_module != nullptr;
+        if (!solid_uncapper_loaded && solid_uncapper_dll_here) {
+            log::write(
+                erui::LogLevel::warning,
+                "Solid Uncapper's DLL is in this folder but was not loaded within %u ms; continuing without it",
+                static_cast<unsigned>(solid_uncapper_grace_ms));
+        }
         log::write(
             "Solid Uncapper compatibility: moduleAtAttach=%u moduleAtReadinessGate=%u sharedSnapshot=%u sliderSnapshot=%u inputSnapshot=%u colorSnapshot=%u",
             solid_uncapper_present_at_snapshot ? 1U : 0U,
@@ -1567,11 +1631,11 @@ DWORD run_host() noexcept {
         // ordering maps the configured DLLs well inside the discovery grace;
         // this check turns an abnormal late load into a safe startup failure.
         HMODULE const solid_uncapper_at_freeze =
-            GetModuleHandleW(L"Solid Uncapper.dll");
+            loaded_solid_uncapper_module();
         if (solid_uncapper_at_freeze != solid_uncapper_module) {
-            log::write(
-                erui::LogLevel::fatal,
-                "Solid Uncapper module presence changed after the compatibility readiness gate; refusing unsafe hook installation");
+            report_solid_uncapper_change(startup_status,
+                solid_uncapper_loaded, solid_uncapper_grace_ms,
+                "after the compatibility readiness gate");
             set_api_state(ApiState::failed);
             return 1;
         }
@@ -1678,11 +1742,11 @@ DWORD run_host() noexcept {
         options.injection_cooldown_ms = cooldown;
         options.log_sink = logging_ready ? &runtime_log_sink : nullptr;
         HMODULE const solid_uncapper_before_native_install =
-            GetModuleHandleW(L"Solid Uncapper.dll");
+            loaded_solid_uncapper_module();
         if (solid_uncapper_before_native_install != solid_uncapper_module) {
-            log::write(
-                erui::LogLevel::fatal,
-                "Solid Uncapper module presence changed immediately before native runtime installation; refusing unsafe hook installation");
+            report_solid_uncapper_change(startup_status,
+                solid_uncapper_loaded, solid_uncapper_grace_ms,
+                "immediately before native runtime installation");
             set_api_state(ApiState::failed);
             return 1;
         }
@@ -1888,7 +1952,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
             erui::native::capture_color_picker_visibility_at_process_attach(
                 game_module);
         erui::host::g_attach_solid_uncapper_present =
-            GetModuleHandleW(L"Solid Uncapper.dll") != nullptr;
+            erui::host::loaded_solid_uncapper_module() != nullptr;
         if (HANDLE thread = CreateThread(nullptr, 0, &erui::host::host_thread,
                 nullptr, 0, nullptr)) {
             CloseHandle(thread);

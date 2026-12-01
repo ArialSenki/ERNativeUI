@@ -105,6 +105,15 @@ external_dlls = [
 ]
 ```
 
+If Solid Uncapper is loaded after the host, the host's worker waits for the
+module (`Solid Uncapper.dll`, or the same name without the space) for 250 ms,
+or for 10 seconds when that DLL is in the host's own folder, as in Elden Mod
+Loader's `mods` folder. `[Compatibility] SolidUncapperWaitMs` in
+`ERNativeUI.ini` (0 to 15000) replaces both values. The wait ends as soon as
+the module appears and runs on no game or loader thread. A module that appears
+later still leaves ERNativeUI's menus off for that run, and
+`ERNativeUI-status.txt` says so.
+
 Both DLLs complete initialization on workers, so list order alone cannot prove
 which detour is installed first. ERNativeUI captures the pristine native
 entries early, waits up to 20 seconds for Solid Uncapper's shared menu detours

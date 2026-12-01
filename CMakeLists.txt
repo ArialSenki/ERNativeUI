@@ -968,6 +968,13 @@ if(_ernativeui_enable_tests)
     target_compile_features(ERNativeUIPaginationTests PRIVATE cxx_std_20)
     add_test(NAME ERNativeUI.Pagination COMMAND ERNativeUIPaginationTests)
 
+    add_executable(ERNativeUISolidUncapperWaitTests
+        tests/solid_uncapper_wait_test.cpp)
+    target_include_directories(ERNativeUISolidUncapperWaitTests PRIVATE src)
+    target_compile_features(ERNativeUISolidUncapperWaitTests PRIVATE cxx_std_20)
+    add_test(NAME ERNativeUI.SolidUncapperWait
+        COMMAND ERNativeUISolidUncapperWaitTests)
+
     add_executable(ERNativeUITabViewportTests
         tests/tab_viewport_test.cpp src/tab_viewport.cpp)
     target_include_directories(ERNativeUITabViewportTests PRIVATE
