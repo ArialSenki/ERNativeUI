@@ -1422,8 +1422,20 @@ DWORD run_host() noexcept {
             "Solid Uncapper discovery: waiting up to %u ms for the module (dllInHostFolder=%u)",
             static_cast<unsigned>(solid_uncapper_grace_ms),
             solid_uncapper_dll_here ? 1U : 0U);
+        // Fork: while it is awaited, the title text cannot be published, so
+        // a title screen opened meanwhile does not wait for it (no hold of
+        // up to TitleTextWaitMs on the game thread; the title shows without
+        // mods' text this run).
+        const bool solid_uncapper_awaited =
+            solid_uncapper_grace_ms > 0U && loaded_solid_uncapper_module() == nullptr;
+        if (solid_uncapper_awaited) {
+            erui::native::set_native_title_wait_skipped(true);
+        }
         HMODULE const solid_uncapper_module =
             wait_for_solid_uncapper_module(solid_uncapper_grace_ms);
+        if (solid_uncapper_awaited) {
+            erui::native::set_native_title_wait_skipped(false);
+        }
         if (g_stop.load(std::memory_order_acquire)) {
             fail_pending_startup_for_stop();
             return 0;

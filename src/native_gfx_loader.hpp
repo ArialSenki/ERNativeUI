@@ -103,6 +103,13 @@ void set_native_gfx_open_extension(NativeGfxOpenExtension extension) noexcept;
 // become impossible. It is harmless after a successful publication.
 void abandon_native_title_screen_texts() noexcept;
 
+// Fork: the host sets this while it waits for a Solid Uncapper that is not
+// loaded yet. A first title open in that window does not wait for the title
+// text (it cannot be published before the wait ends): the title opens at
+// once without it, as after a TitleTextWaitMs timeout, instead of holding
+// the game thread.
+void set_native_title_wait_skipped(bool skipped) noexcept;
+
 [[nodiscard]] const char* native_title_text_publish_status_name(
     NativeTitleTextPublishStatus status) noexcept;
 

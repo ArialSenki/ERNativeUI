@@ -47,6 +47,11 @@ int main() {
     check(first && std::wstring_view(first) == L"Solid Uncapper.dll",
         "released name first");
 
+    // The title does not wait for its text while Solid Uncapper is awaited.
+    check(title_text_wait_ms(true, 3000) == 0, "title open during the wait");
+    check(title_text_wait_ms(false, 3000) == 3000, "title open after it");
+    check(title_text_wait_ms(false, 0) == 0, "TitleTextWaitMs 0");
+
     if (g_failures == 0) std::puts("solid uncapper wait: OK");
     return g_failures == 0 ? 0 : 1;
 }

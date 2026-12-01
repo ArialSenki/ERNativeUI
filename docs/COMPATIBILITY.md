@@ -110,7 +110,11 @@ module (`Solid Uncapper.dll`, or the same name without the space) for 250 ms,
 or for 10 seconds when that DLL is in the host's own folder, as in Elden Mod
 Loader's `mods` folder. `[Compatibility] SolidUncapperWaitMs` in
 `ERNativeUI.ini` (0 to 15000) replaces both values. The wait ends as soon as
-the module appears and runs on no game or loader thread. A module that appears
+the module appears and runs on no game or loader thread. Mods' title-screen
+text is published only after it, so a title screen opened during the wait
+does not wait for that text: it shows without it for that run (before this
+change it held the game thread up to `TitleTextWaitMs` and then showed
+without it). A module that appears
 later still leaves ERNativeUI's menus off for that run, and
 `ERNativeUI-status.txt` says so.
 

@@ -6,6 +6,7 @@
 #include "menu.hpp"
 #include "module.hpp"
 #include "runtime_log.hpp"
+#include "solid_uncapper_wait.hpp"
 
 #include <Windows.h>
 #include <safetyhook.hpp>
@@ -178,6 +179,8 @@ std::mutex g_memory_file_publication_mutex{};
 // already exposed unchanged after a terminal fail-open decision.
 std::mutex g_title_open_mutex{};
 std::atomic_bool g_title_patching_abandoned{};
+// Fork: set while the host waits for a Solid Uncapper not loaded yet.
+std::atomic_bool g_title_wait_skipped{};
 std::atomic_uint32_t g_title_catalogue_wait_ms{
     erui::native::kNativeTitleCatalogueWaitDefaultMilliseconds};
 void* g_expected_memory_file_vtable{};
@@ -852,13 +855,24 @@ void* open_file_completion(
 
         TitleGfxRuntimePlanState state = title_cache->plan_state();
         if (state == TitleGfxRuntimePlanState::pending) {
-            const std::uint32_t wait_ms =
-                g_title_catalogue_wait_ms.load(std::memory_order_acquire);
-            state = title_cache->wait_for_plan(wait_ms);
+            const bool skipped =
+                g_title_wait_skipped.load(std::memory_order_acquire);
+            const std::uint32_t wait_ms = erui::host::title_text_wait_ms(
+                skipped,
+                g_title_catalogue_wait_ms.load(std::memory_order_acquire));
+            if (wait_ms > 0U) {
+                state = title_cache->wait_for_plan(wait_ms);
+            }
             if (state == TitleGfxRuntimePlanState::pending) {
                 g_title_patching_abandoned.store(
                     true, std::memory_order_release);
-                report_title_wait_timeout_once(wait_ms);
+                if (skipped) {
+                    erui::detail::logf(
+                        erui::LogLevel::warning,
+                        "Title screen opened while ERNativeUI was still waiting for Solid Uncapper; it opens without mods' title text this run, without waiting");
+                } else {
+                    report_title_wait_timeout_once(wait_ms);
+                }
                 return file;
             }
         }
@@ -1303,6 +1317,10 @@ bool native_gfx_loader_installed() noexcept {
 
 void set_native_gfx_open_extension(NativeGfxOpenExtension extension) noexcept {
     g_open_extension.store(extension, std::memory_order_release);
+}
+
+void set_native_title_wait_skipped(bool skipped) noexcept {
+    g_title_wait_skipped.store(skipped, std::memory_order_release);
 }
 
 void abandon_native_title_screen_texts() noexcept {
