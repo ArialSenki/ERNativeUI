@@ -747,10 +747,12 @@ void write_bits(std::vector<std::uint8_t>& b, std::size_t bit, unsigned n, std::
                 at += 4;
             }
             if (at + len > r.end) return false;
-            if (type == 37 && len > 4 && static_cast<std::uint16_t>(b[at] | (b[at + 1] << 8)) == kRowTextId) {
+            if (type == 37 && len > 2 && static_cast<std::uint16_t>(b[at] | (b[at + 1] << 8)) == kRowTextId) {
                 std::size_t p = (at + 2) * 8;
                 const unsigned n = read_bits(b, p, 5);
                 if (n < 2 || n > 31) return false;
+                // Character id (2 bytes) and the whole RECT must be inside the tag.
+                if (len < 2 + (5 + 4 * n + 7) / 8) return false;
                 (void)read_bits(b, p, n); // xmin
                 const std::size_t right_bit = p;
                 std::uint32_t raw = read_bits(b, p, n);
