@@ -1,5 +1,7 @@
 # ERNativeUI
 
+This fork's [`nativetweaks`](https://github.com/ArialSenki/ERNativeUI/tree/nativetweaks) branch is the extended build used by [NativeTweaks](https://github.com/ArialSenki/NativeTweaks). For NativeTweaks installation and downloads, follow that project's release instructions. The ERNativeUI download links below point to [Flammrock's upstream project](https://github.com/Flammrock/ERNativeUI).
+
 ![ERNativeUI banner](assets/ernativeui-banner.png)
 
 <p align="center">
