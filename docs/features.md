@@ -148,7 +148,7 @@ coexistence, and validation requirements may move to a later API.
 See [Game and mod compatibility](COMPATIBILITY.md) for tested combinations and
 the reporting checklist. The exact ownership and directional API 1.0
 client/new-host contract are in
-[Lifecycle, errors, and limits](reference/lifecycle-errors-and-limits.md#api-10-binary-compatibility).
+[Lifecycle, errors, and limits](reference/lifecycle-errors-and-limits.md#earlier-api-binary-compatibility).
 
 ## Choose an example
 

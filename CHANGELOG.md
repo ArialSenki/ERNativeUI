@@ -126,7 +126,7 @@ whose entries follow below. Fork-only exports are documented in
 * complete ERUI API 1.1 ([74b209f](https://github.com/Flammrock/ERNativeUI/commit/74b209fd16b8d6028b978a74e608347c46cf0922))
 * complete ERUI API 1.1 ([fecb1d3](https://github.com/Flammrock/ERNativeUI/commit/fecb1d332fb16f476f7d25478ee0e2a2856d76a6))
 
-## [1.0.0](https://github.com/Flammrock/ERNativeUI/compare/ERNativeUI-v0.9.0...ERNativeUI-v1.0.0) (2026-08-30)
+## [1.0.0](https://github.com/Flammrock/ERNativeUI/releases/tag/ERNativeUI-v1.0.0) (2026-08-30)
 
 
 ### Miscellaneous Chores
