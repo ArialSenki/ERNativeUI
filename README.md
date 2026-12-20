@@ -1,8 +1,8 @@
 # ERNativeUI
 
-**[NativeTweaks downloads](https://github.com/ArialSenki/NativeTweaks#download)** · [Guía en español](https://github.com/ArialSenki/NativeTweaks/blob/main/README.es.md) · [Fork API](https://github.com/ArialSenki/ERNativeUI/blob/nativetweaks/docs/fork/api.md) · [Versions / Versiones](HISTORY.md)
+**[NativeTweaks downloads](https://github.com/ArialSenki/NativeTweaks#download)** · [Fork API](https://github.com/ArialSenki/ERNativeUI/blob/nativetweaks/docs/fork/api.md) · [Bundled DLLs](HISTORY.md)
 
-This is my fork of [Flammrock’s ERNativeUI](https://github.com/Flammrock/ERNativeUI). NativeTweaks uses the extended [`nativetweaks` branch](https://github.com/ArialSenki/ERNativeUI/tree/nativetweaks). Use the DLL bundled with NativeTweaks. The downloads below are for the upstream project.
+This is my fork of [Flammrock’s ERNativeUI](https://github.com/Flammrock/ERNativeUI). NativeTweaks uses the extended [`nativetweaks` branch](https://github.com/ArialSenki/ERNativeUI/tree/nativetweaks). If you play with NativeTweaks, keep the DLL from its ZIP. [Check your copy](HISTORY.md#bundled-with-nativetweaks) if you have several installed. The downloads below belong to the upstream project.
 
 ![ERNativeUI banner](assets/ernativeui-banner.png)
 
