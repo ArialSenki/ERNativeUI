@@ -762,7 +762,7 @@ shows the data structures and codec.
   lifetime. Hot-unloading a committed provider is unsupported.
 
 For exact limits and error behavior, read
-[Lifecycle, errors, and limits](../reference/lifecycle-errors-and-limits.md#important-api-11-limits).
+[Lifecycle, errors, and limits](../reference/lifecycle-errors-and-limits.md#important-api-13-limits).
 
 ## How this feature was found
 
